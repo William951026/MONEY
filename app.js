@@ -45,6 +45,22 @@ const GROUP_NAMES = {
   stock: '股票投資',
   travel: '夢想旅遊基金'
 };
+const STOCK_NAMES = {
+  '2548': '華固',
+  '8114': '振樺電',
+  '00919': '群益台灣精選高息',
+  '009803': '保德信市值動能50',
+  '2330': '台積電',
+  '2317': '鴻海',
+  '2454': '聯發科',
+  '0050': '元大台灣50',
+  '0056': '元大高股息',
+  '00878': '國泰永續高股息',
+  '00929': '復華台灣科技優息',
+  '00936': '台新永續高股息中小',
+  '00946': '群益科技高息成長',
+  '009826': '主動群益台灣強棒'
+};
 const ICONS = {
   '餐飲':'☕','交通':'↗','購物':'✳','居家':'⌂','帳單':'▤','娛樂':'♡','醫療':'＋','其他支出':'◦','薪資':'↙','副業收入':'✦','其他收入':'✳',
   '娃娃':'♧','零食':'🍬','場租':'⌂','其他成本':'◦','機台營收':'♧',
@@ -89,6 +105,7 @@ function normalizeMeta(raw = {}){
   return {
     customClaw: Array.isArray(safe.customClaw) ? safe.customClaw : [],
     quotes: safe.quotes && typeof safe.quotes === 'object' ? safe.quotes : {},
+    stockNames: safe.stockNames && typeof safe.stockNames === 'object' ? safe.stockNames : {},
     trip: {
       name: safe.trip?.name || '夢想旅遊基金',
       target: Number(safe.trip?.target) || 0
@@ -168,6 +185,20 @@ function dateLabel(value){
   const d = new Date(`${value}T12:00:00`);
   if(Number.isNaN(d.getTime())) return String(value);
   return `${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+function stockNameFor(symbol){
+  const clean = String(symbol || '').trim().toUpperCase().replace(/\.(TW|TWO)$/, '');
+  if(!clean) return '';
+  if(meta.stockNames?.[clean]) return meta.stockNames[clean];
+  if(STOCK_NAMES[clean]) return STOCK_NAMES[clean];
+  const matchedEntry = [...entries].reverse().find(e => {
+    const s = String(e.symbol || '').trim().toUpperCase().replace(/\.(TW|TWO)$/, '');
+    if(s !== clean) return false;
+    const t = String(e.title || '').trim();
+    return t && t !== clean && !t.startsWith(clean);
+  });
+  return matchedEntry ? String(matchedEntry.title).trim() : '';
 }
 
 function incomeEntry(e){
@@ -252,9 +283,14 @@ async function fetchYahooQuote(symbol){
     if(!res.ok) return null;
     const data = await res.json();
     const price = Number(data?.price);
+    const name = String(data?.name || data?.shortName || data?.longName || '').trim();
+    if(name){
+      meta.stockNames[code] = name;
+    }
     if(!Number.isNaN(price) && price > 0){
       return {
         price,
+        name: name || undefined,
         updatedAt: data?.updatedAt || Date.now()
       };
     }
@@ -413,6 +449,7 @@ function portfolio(){
   return Object.values(map).map(g => {
     const quote = meta.quotes[g.symbol];
     const last = entries.filter(e => String(e.symbol || '').toUpperCase().replace(/\.(TW|TWO)$/, '') === g.symbol).at(-1);
+    g.name = stockNameFor(g.symbol);
     g.price = Number(quote?.price) || Number(last?.manualPrice) || 0;
     g.updatedAt = quote?.updatedAt || last?.quoteUpdatedAt || null;
     g.value = g.qty * g.price;
@@ -514,7 +551,8 @@ function renderStocks(holdings){
   if(!listEl) return;
   listEl.innerHTML = holdings.length ? holdings.map(h => {
     const avg = h.qty ? h.cost / h.qty : 0;
-    return `<div class="holding-card"><div class="holding-row"><div class="holding-ticker"><strong>${escapeHTML(h.symbol)}</strong><small>持有 ${h.qty.toLocaleString('zh-TW')} 股</small></div><div><span>平均成本</span><strong>${h.qty ? unitMoney(avg) : '—'}</strong></div><div><span>持倉成本</span><strong>${money(h.displayCost)}</strong></div><div><span>現價</span><strong>${h.price ? unitMoney(h.price) : '—'}</strong></div><div><span>未實現損益</span><strong class="${h.displayPnl >= 0 ? 'pnl-positive' : 'pnl-negative'}">${signedMoney(h.displayPnl)}</strong><small>${h.pct ? h.pct.toFixed(1) + '%' : ''}</small></div></div></div>`;
+    const displayTitle = h.name ? `${h.symbol} ${h.name}` : h.symbol;
+    return `<div class="holding-card"><div class="holding-row"><div class="holding-ticker"><strong>${escapeHTML(displayTitle)}</strong><small>持有 ${h.qty.toLocaleString('zh-TW')} 股</small></div><div><span>平均成本</span><strong>${h.qty ? unitMoney(avg) : '—'}</strong></div><div><span>持倉成本</span><strong>${money(h.displayCost)}</strong></div><div><span>現價</span><strong>${h.price ? unitMoney(h.price) : '—'}</strong></div><div><span>未實現損益</span><strong class="${h.displayPnl >= 0 ? 'pnl-positive' : 'pnl-negative'}">${signedMoney(h.displayPnl)}</strong><small>${h.pct ? h.pct.toFixed(1) + '%' : ''}</small></div></div></div>`;
   }).join('') : '<p class="empty-hint">目前尚無股票持倉紀錄。</p>';
 }
 
@@ -624,269 +662,4 @@ function bindEvents(){
   $('#quantity')?.addEventListener('input', () => syncStockCalc('qty'));
   $('#price')?.addEventListener('input', () => syncStockCalc('price'));
 
-  $('#fetchPriceBtn, #fetchQuoteBtn, #quoteBtn')?.addEventListener('click', async () => {
-    const symbolVal = ($('#symbol')?.value || '').trim();
-    if(!symbolVal){
-      toast('請先輸入台股代號');
-      return;
-    }
-    toast('正在抓取市價...');
-    const quote = await fetchYahooQuote(symbolVal);
-    if(quote){
-      const cleanCode = symbolVal.toUpperCase().replace(/\.(TW|TWO)$/, '');
-      meta.quotes[cleanCode] = quote;
-      if($('#manualPrice')) $('#manualPrice').value = String(quote.price);
-      if(!Number($('#price')?.value) && $('#price')) $('#price').value = String(quote.price);
-      save();
-      toast(`已取得 ${cleanCode} 市價 NT$${quote.price}`);
-    }else{
-      toast('查無此代號市價，可於下方手動輸入現價');
-    }
-  });
-
-  $('#addDetailBtn')?.addEventListener('click', () => {
-    const name = prompt('輸入新的娃娃機細項名稱：')?.trim();
-    if(!name) return;
-    if(!meta.customClaw.includes(name)){
-      meta.customClaw.push(name);
-      save();
-      refreshCategoryOptions();
-      render();
-      toast(`已新增細項「${name}」`);
-    }
-  });
-
-  $('#setGoalBtn')?.addEventListener('click', () => {
-    const nameInput = prompt('旅遊目標名稱：', meta.trip?.name || '夢想旅遊基金');
-    if(nameInput === null) return;
-    const targetInput = prompt('旅遊目標金額（元）：', String(meta.trip?.target || 50000));
-    if(targetInput === null) return;
-    const targetNum = Math.max(0, Number(targetInput) || 0);
-    meta.trip = {
-      name: (nameInput || '').trim() || '夢想旅遊基金',
-      target: targetNum
-    };
-    save();
-    render();
-    toast('已更新旅遊目標');
-  });
-
-  $('#refreshQuotes')?.addEventListener('click', async () => {
-    const holdings = portfolio();
-    if(!holdings.length){
-      toast('目前沒有股票持倉可更新');
-      return;
-    }
-
-    toast('正在從 Yahoo 奇摩股市更新現價...');
-    let updatedCount = 0;
-
-    for(const h of holdings){
-      const quote = await fetchYahooQuote(h.symbol);
-      if(quote){
-        meta.quotes[h.symbol] = quote;
-        updatedCount++;
-      }else{
-        const inputPrice = prompt(`無法自動取得 ${h.symbol} 現價，請手動輸入（元）：`, String(h.price || ''));
-        if(inputPrice !== null && inputPrice.trim() !== ''){
-          const p = Number(inputPrice);
-          if(!Number.isNaN(p) && p >= 0){
-            meta.quotes[h.symbol] = { price: p, updatedAt: Date.now() };
-            updatedCount++;
-          }
-        }
-      }
-    }
-
-    save();
-    render();
-    toast(updatedCount > 0 ? `已更新 ${updatedCount} 檔股票現價` : '未更新任何股票現價');
-  });
-
-  $('#entryForm')?.addEventListener('submit', e => {
-    e.preventDefault();
-    const major = $('#majorCategory')?.value || 'daily';
-
-    if(major === 'travel'){
-      const action = $('#fundAction')?.value || 'deposit';
-      const amt = Number($('#fundAmountInput')?.value || 0);
-      const date = $('#fundDate')?.value || todayISO();
-      const note = ($('#fundNote')?.value || '').trim();
-      if(!amt || amt <= 0){
-        toast('請輸入大於 0 的金額');
-        return;
-      }
-      entries.push({
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        major: 'travel',
-        category: action === 'withdraw' ? '基金提領' : '基金存入',
-        title: action === 'withdraw' ? '旅遊基金提領' : '旅遊基金存入',
-        amount: amt,
-        type: action === 'withdraw' ? 'expense' : 'income',
-        date,
-        note,
-        createdAt: Date.now()
-      });
-      save();
-      render();
-      e.target.reset();
-      if($('#fundDate')) $('#fundDate').value = todayISO();
-      closeModal();
-      toast('已儲存旅遊基金紀錄');
-      return;
-    }
-
-    let category = major === 'claw' ? ($('#clawDetail')?.value || '其他成本') : ($('#category')?.value || '其他支出');
-    if(category === '＋ 自訂細項'){
-      const custom = ($('#customCategory')?.value || '').trim();
-      if(!custom){
-        toast('請輸入自訂細項名稱');
-        return;
-      }
-      if(major === 'claw' && !meta.customClaw.includes(custom)){
-        meta.customClaw.push(custom);
-      }
-      category = custom;
-    }
-
-    const qty = Number($('#quantity')?.value || 0);
-    let price = Number($('#price')?.value || 0);
-    const manualPrice = Number($('#manualPrice')?.value || 0);
-    const symbol = ($('#symbol')?.value || '').trim().toUpperCase();
-    let amount = Number($('#amount')?.value || 0);
-
-    if(major === 'stock'){
-      if(amount > 0 && qty > 0){
-        price = Number((amount / qty).toFixed(2));
-        if($('#price')) $('#price').value = String(price);
-      }else if(!amount && qty > 0 && price > 0){
-        amount = Math.round(qty * price);
-      }
-    }
-
-    if(!amount || amount <= 0){
-      toast('請輸入大於 0 的金額');
-      return;
-    }
-
-    const title = ($('#title')?.value || '').trim() || symbol || category;
-    const note = ($('#note')?.value || '').trim();
-    const date = $('#date')?.value || todayISO();
-
-    if(major === 'stock' && symbol && manualPrice > 0){
-      meta.quotes[symbol.replace(/\.(TW|TWO)$/, '')] = { price: manualPrice, updatedAt: Date.now() };
-    }
-
-    const newEntry = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      major,
-      category,
-      title,
-      amount,
-      date,
-      note,
-      createdAt: Date.now()
-    };
-    if(major === 'stock'){
-      newEntry.quantity = qty;
-      newEntry.price = price;
-      newEntry.symbol = symbol;
-      if(manualPrice > 0) newEntry.manualPrice = manualPrice;
-    }
-
-    entries.push(newEntry);
-
-    save();
-    render();
-    e.target.reset();
-    if($('#date')) $('#date').value = todayISO();
-    refreshCategoryOptions();
-    closeModal();
-    toast('已儲存這筆紀錄');
-  });
-
-  $('#filters')?.addEventListener('click', e => {
-    const btn = e.target.closest('[data-filter]');
-    if(!btn) return;
-    activeFilter = btn.dataset.filter || 'all';
-    $$('#filters .filter').forEach(b => b.classList.toggle('active', b === btn));
-    renderTransactions(monthEntries());
-  });
-
-  $$('[data-major]').forEach(card => {
-    card.addEventListener('click', () => {
-      const m = card.dataset.major || 'all';
-      activeFilter = m;
-      $$('#filters .filter').forEach(b => b.classList.toggle('active', b.dataset.filter === m));
-      renderTransactions(monthEntries());
-      $('#transactions')?.scrollIntoView({ behavior: 'smooth' });
-    });
-  });
-
-  $('#seeAll')?.addEventListener('click', () => {
-    showAll = !showAll;
-    $('#seeAll').innerHTML = showAll ? '收合紀錄 <span>↑</span>' : '查看全部 <span>→</span>';
-    renderTransactions(monthEntries());
-  });
-
-  document.addEventListener('click', e => {
-    const delBtn = e.target.closest('[data-delete]');
-    if(!delBtn) return;
-    const id = delBtn.dataset.delete;
-    entries = entries.filter(item => item.id !== id);
-    save();
-    render();
-    toast('已刪除紀錄');
-  });
-
-  $('#exportBtn')?.addEventListener('click', () => {
-    const blob = new Blob([JSON.stringify({ entries, meta, exportedAt: new Date().toISOString() }, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `wellmoney-backup-${todayISO()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast('已匯出資料備份');
-  });
-
-  $('#importFile')?.addEventListener('change', async e => {
-    const file = e.target.files?.[0];
-    if(!file) return;
-    try{
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      if(Array.isArray(parsed.entries)){
-        entries = parsed.entries.map(migrateEntry).filter(Boolean);
-      }
-      if(parsed.meta){
-        meta = normalizeMeta(parsed.meta);
-      }
-      save();
-      refreshCategoryOptions();
-      render();
-      toast('已匯入備份資料');
-    }catch(err){
-      console.error('匯入失敗：', err);
-      toast('備份檔案格式不正確');
-    }
-    e.target.value = '';
-  });
-}
-
-onAuthStateChanged(auth, async user => {
-  currentUser = user;
-  updateAuthUI();
-  if(user){
-    await loadFromCloud(user.uid);
-  }else{
-    entries = readEntries();
-    meta = readMeta();
-    refreshCategoryOptions();
-    render();
-  }
-});
-
-refreshCategoryOptions();
-bindEvents();
-render();
+  $('#fetchPriceBtn, #fetchQuoteBtn, #quoteBtn')?.addEvent

@@ -96,6 +96,8 @@ function normalizeMeta(raw = {}){
   };
 }
 
+let entries = readEntries();
+
 function readMeta(){
   let oldFund = {};
   try{
@@ -126,7 +128,6 @@ function readMeta(){
   });
 }
 
-let entries = readEntries();
 let meta = readMeta();
 let activeFilter = 'all';
 let showAll = false;
@@ -204,10 +205,8 @@ async function syncToCloud(uid){
 }
 
 function save(){
-  const cleanEntries = sanitizeForFirestore(entries);
-  const cleanMeta = normalizeMeta(sanitizeForFirestore(meta));
-  entries = cleanEntries;
-  meta = cleanMeta;
+  entries = sanitizeForFirestore(entries);
+  meta = normalizeMeta(sanitizeForFirestore(meta));
   localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
   localStorage.setItem(META_KEY, JSON.stringify(meta));
   if(currentUser){
@@ -246,6 +245,34 @@ async function loadFromCloud(uid){
   }finally{
     isSyncingFromCloud = false;
   }
+}
+
+async function fetchSymbolQuote(symbol){
+  const cleanSym = String(symbol || '').trim().toUpperCase().replace(/\.(TW|TWO)$/, '');
+  if(!cleanSym) return null;
+
+  const endpoints = [
+    `/api/quote?symbol=${encodeURIComponent(cleanSym)}`,
+    `/api/quote/${encodeURIComponent(cleanSym)}`,
+    `/api/stock?symbol=${encodeURIComponent(cleanSym)}`,
+    `/quote?symbol=${encodeURIComponent(cleanSym)}`
+  ];
+
+  for(const url of endpoints){
+    try{
+      const res = await fetch(url);
+      if(!res.ok) continue;
+      const data = await res.json();
+      const rawPrice = data?.price ?? data?.currentPrice ?? data?.regularMarketPrice ?? data?.close ?? data?.data?.price;
+      const numPrice = Number(rawPrice);
+      if(!Number.isNaN(numPrice) && numPrice > 0){
+        return numPrice;
+      }
+    }catch(_err){
+      // 嘗試下一個端點
+    }
+  }
+  return null;
 }
 
 function updateAuthUI(){
@@ -611,24 +638,36 @@ function bindEvents(){
     toast('已更新旅遊目標');
   });
 
-  $('#refreshQuotes')?.addEventListener('click', () => {
+  $('#refreshQuotes')?.addEventListener('click', async () => {
     const holdings = portfolio();
     if(!holdings.length){
       toast('目前沒有股票持倉可更新');
       return;
     }
-    holdings.forEach(h => {
-      const inputPrice = prompt(`請輸入 ${h.symbol} 目前現價（元）：`, String(h.price || ''));
-      if(inputPrice !== null && inputPrice.trim() !== ''){
-        const p = Number(inputPrice);
-        if(!Number.isNaN(p) && p >= 0){
-          meta.quotes[h.symbol] = { price: p, updatedAt: Date.now() };
+
+    toast('正在更新股票現價...');
+    let updatedCount = 0;
+
+    for(const h of holdings){
+      const autoPrice = await fetchSymbolQuote(h.symbol);
+      if(autoPrice !== null){
+        meta.quotes[h.symbol] = { price: autoPrice, updatedAt: Date.now() };
+        updatedCount++;
+      }else{
+        const inputPrice = prompt(`無法自動取得 ${h.symbol} 現價，請手動輸入（元）：`, String(h.price || ''));
+        if(inputPrice !== null && inputPrice.trim() !== ''){
+          const p = Number(inputPrice);
+          if(!Number.isNaN(p) && p >= 0){
+            meta.quotes[h.symbol] = { price: p, updatedAt: Date.now() };
+            updatedCount++;
+          }
         }
       }
-    });
+    }
+
     save();
     render();
-    toast('已更新股票現價');
+    toast(updatedCount > 0 ? `已更新 ${updatedCount} 檔股票現價` : '未更新任何股票現價');
   });
 
   $('#entryForm')?.addEventListener('submit', e => {

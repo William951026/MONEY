@@ -264,6 +264,17 @@ async function fetchYahooQuote(symbol){
   return null;
 }
 
+function calcStockPriceFromInput(){
+  const amount = Number($('#amount')?.value || 0);
+  const qty = Number($('#quantity')?.value || 0);
+  const priceEl = $('#price');
+  if(!priceEl) return;
+  if(amount > 0 && qty > 0){
+    const derived = Number((amount / qty).toFixed(2));
+    priceEl.value = String(derived);
+  }
+}
+
 function updateAuthUI(){
   const statusEl = $('#authStatus');
   const loginBtn = $('#googleLoginBtn');
@@ -335,7 +346,7 @@ function openModal(presetMajor = 'daily'){
   const titles = {
     daily: ['新增一筆日常紀錄', '選擇日常收支細項並填入金額。'],
     claw: ['新增一筆娃娃機紀錄', '記錄機台營收、補貨成本或場租。'],
-    stock: ['新增一筆股票紀錄', '記錄股票買進、賣出或股利。'],
+    stock: ['新增一筆股票紀錄', '輸入總金額與股數會自動換算單價，也可直接查市價。'],
     travel: ['旅遊基金存入／提領', '為你的夢想旅遊基金增加或提領金額。']
   };
   const [t, desc] = titles[major] || ['新增一筆紀錄', '選擇主分類並填入紀錄內容。'];
@@ -373,19 +384,21 @@ function portfolio(){
       const g = map[symbol] || { symbol, qty: 0, cost: 0, realized: 0, transactions: 0 };
       g.transactions++;
       const qty = Number(e.quantity) || 0;
-      const price = Number(e.price) || 0;
+      const amount = Number(e.amount) || 0;
+      const rawPrice = Number(e.price) || (qty > 0 && amount > 0 ? amount / qty : 0);
       const fees = (Number(e.commission) || 0) + (Number(e.tax) || 0);
       if(e.category === '股票買進'){
         g.qty += qty;
-        g.cost += qty * price + fees;
+        g.cost += (amount > 0 ? amount : qty * rawPrice) + fees;
       }else if(e.category === '股票賣出' && g.qty > 0){
         const sold = Math.min(qty, g.qty);
         const avg = g.cost / g.qty;
         g.cost -= avg * sold;
         g.qty -= sold;
-        g.realized += (price * sold - fees) - avg * sold;
+        const saleProceeds = amount > 0 ? amount : rawPrice * sold;
+        g.realized += (saleProceeds - fees) - avg * sold;
       }else if(e.category === '股利'){
-        g.realized += (Number(e.amount) || 0) - fees;
+        g.realized += amount - fees;
       }
       map[symbol] = g;
     });
@@ -600,6 +613,38 @@ function bindEvents(){
   $('#category')?.addEventListener('change', toggleFormFields);
   $('#clawDetail')?.addEventListener('change', toggleFormFields);
 
+  $('#amount')?.addEventListener('input', () => {
+    if(($('#majorCategory')?.value || 'daily') === 'stock'){
+      calcStockPriceFromInput();
+    }
+  });
+
+  $('#quantity')?.addEventListener('input', () => {
+    if(($('#majorCategory')?.value || 'daily') === 'stock'){
+      calcStockPriceFromInput();
+    }
+  });
+
+  $('#fetchPriceBtn, #fetchQuoteBtn, #quoteBtn')?.addEventListener('click', async () => {
+    const symbolVal = ($('#symbol')?.value || '').trim();
+    if(!symbolVal){
+      toast('請先輸入台股代號');
+      return;
+    }
+    toast('正在抓取市價...');
+    const quote = await fetchYahooQuote(symbolVal);
+    if(quote){
+      const cleanCode = symbolVal.toUpperCase().replace(/\.(TW|TWO)$/, '');
+      meta.quotes[cleanCode] = quote;
+      if($('#manualPrice')) $('#manualPrice').value = String(quote.price);
+      if(!Number($('#price')?.value) && $('#price')) $('#price').value = String(quote.price);
+      save();
+      toast(`已取得 ${cleanCode} 市價 NT$${quote.price}`);
+    }else{
+      toast('查無此代號市價，可於下方手動輸入現價');
+    }
+  });
+
   $('#addDetailBtn')?.addEventListener('click', () => {
     const name = prompt('輸入新的娃娃機細項名稱：')?.trim();
     if(!name) return;
@@ -706,12 +751,17 @@ function bindEvents(){
     }
 
     const qty = Number($('#quantity')?.value || 0);
-    const price = Number($('#price')?.value || 0);
+    let price = Number($('#price')?.value || 0);
     const manualPrice = Number($('#manualPrice')?.value || 0);
     const symbol = ($('#symbol')?.value || '').trim().toUpperCase();
     let amount = Number($('#amount')?.value || 0);
-    if(major === 'stock' && !amount && qty > 0 && price > 0){
-      amount = Math.round(qty * price);
+
+    if(major === 'stock'){
+      if(!amount && qty > 0 && price > 0){
+        amount = Math.round(qty * price);
+      }else if(amount > 0 && qty > 0 && !price){
+        price = Number((amount / qty).toFixed(2));
+      }
     }
 
     if(!amount || amount <= 0){

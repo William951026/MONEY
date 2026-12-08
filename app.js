@@ -1,4 +1,4 @@
-﻿import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
 import {
   getAuth,
   GoogleAuthProvider,
@@ -184,14 +184,19 @@ function ticketClass(e){
     : 'travel';
 }
 
+function sanitizeForFirestore(value){
+  return JSON.parse(JSON.stringify(value ?? null));
+}
+
 async function syncToCloud(uid){
   if(!uid || isSyncingFromCloud) return;
   try{
-    await setDoc(doc(db, 'users', uid), {
+    const cleanPayload = sanitizeForFirestore({
       entries,
       meta,
       updatedAt: new Date().toISOString()
-    }, { merge: true });
+    });
+    await setDoc(doc(db, 'users', uid), cleanPayload, { merge: true });
   }catch(err){
     console.error('雲端同步失敗：', err);
     toast('雲端同步失敗，已先存至本機');
@@ -199,6 +204,10 @@ async function syncToCloud(uid){
 }
 
 function save(){
+  const cleanEntries = sanitizeForFirestore(entries);
+  const cleanMeta = normalizeMeta(sanitizeForFirestore(meta));
+  entries = cleanEntries;
+  meta = cleanMeta;
   localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
   localStorage.setItem(META_KEY, JSON.stringify(meta));
   if(currentUser){
@@ -223,11 +232,12 @@ async function loadFromCloud(uid){
       render();
       toast('已載入雲端資料 ☁');
     }else if(entries.length > 0 || meta.trip.target > 0 || meta.customClaw.length > 0){
-      await setDoc(ref, {
+      const cleanPayload = sanitizeForFirestore({
         entries,
         meta,
         updatedAt: new Date().toISOString()
-      }, { merge: true });
+      });
+      await setDoc(ref, cleanPayload, { merge: true });
       toast('已將本機資料同步至雲端 ☁');
     }
   }catch(err){
@@ -689,20 +699,24 @@ function bindEvents(){
       meta.quotes[symbol.replace(/\.(TW|TWO)$/, '')] = { price: manualPrice, updatedAt: Date.now() };
     }
 
-    entries.push({
+    const newEntry = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       major,
       category,
       title,
       amount,
-      quantity: major === 'stock' ? qty : undefined,
-      price: major === 'stock' ? price : undefined,
-      symbol: major === 'stock' ? symbol : undefined,
-      manualPrice: major === 'stock' && manualPrice > 0 ? manualPrice : undefined,
       date,
       note,
       createdAt: Date.now()
-    });
+    };
+    if(major === 'stock'){
+      newEntry.quantity = qty;
+      newEntry.price = price;
+      newEntry.symbol = symbol;
+      if(manualPrice > 0) newEntry.manualPrice = manualPrice;
+    }
+
+    entries.push(newEntry);
 
     save();
     render();

@@ -49,7 +49,7 @@ const STOCK_NAMES = {
   '2548': '華固',
   '8114': '振樺電',
   '00919': '群益台灣精選高息',
-  '009803': '保德信市值動能50',
+  '009803': '玉山市值動能50',
   '2330': '台積電',
   '2317': '鴻海',
   '2454': '聯發科',
@@ -284,7 +284,7 @@ async function fetchYahooQuote(symbol){
     const data = await res.json();
     const price = Number(data?.price);
     const name = String(data?.name || data?.shortName || data?.longName || '').trim();
-    if(name){
+    if(name && !STOCK_NAMES[code]){
       meta.stockNames[code] = name;
     }
     if(!Number.isNaN(price) && price > 0){

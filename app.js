@@ -264,14 +264,21 @@ async function fetchYahooQuote(symbol){
   return null;
 }
 
-function calcStockPriceFromInput(){
-  const amount = Number($('#amount')?.value || 0);
-  const qty = Number($('#quantity')?.value || 0);
+function syncStockCalc(sourceField = ''){
+  if(($('#majorCategory')?.value || 'daily') !== 'stock') return;
+  const amountEl = $('#amount');
+  const qtyEl = $('#quantity');
   const priceEl = $('#price');
-  if(!priceEl) return;
-  if(amount > 0 && qty > 0){
-    const derived = Number((amount / qty).toFixed(2));
-    priceEl.value = String(derived);
+  if(!amountEl || !qtyEl || !priceEl) return;
+
+  const amount = Number(amountEl.value || 0);
+  const qty = Number(qtyEl.value || 0);
+  const price = Number(priceEl.value || 0);
+
+  if((sourceField === 'amount' || sourceField === 'qty') && amount > 0 && qty > 0){
+    priceEl.value = String(Number((amount / qty).toFixed(2)));
+  }else if(sourceField === 'price' && qty > 0 && price > 0 && !amountEl.value){
+    amountEl.value = String(Math.round(qty * price));
   }
 }
 
@@ -346,7 +353,7 @@ function openModal(presetMajor = 'daily'){
   const titles = {
     daily: ['新增一筆日常紀錄', '選擇日常收支細項並填入金額。'],
     claw: ['新增一筆娃娃機紀錄', '記錄機台營收、補貨成本或場租。'],
-    stock: ['新增一筆股票紀錄', '輸入總金額與股數會自動換算單價，也可直接查市價。'],
+    stock: ['新增一筆股票紀錄', '填入總金額與股數會自動換算單價，也可直接查市價。'],
     travel: ['旅遊基金存入／提領', '為你的夢想旅遊基金增加或提領金額。']
   };
   const [t, desc] = titles[major] || ['新增一筆紀錄', '選擇主分類並填入紀錄內容。'];
@@ -613,17 +620,9 @@ function bindEvents(){
   $('#category')?.addEventListener('change', toggleFormFields);
   $('#clawDetail')?.addEventListener('change', toggleFormFields);
 
-  $('#amount')?.addEventListener('input', () => {
-    if(($('#majorCategory')?.value || 'daily') === 'stock'){
-      calcStockPriceFromInput();
-    }
-  });
-
-  $('#quantity')?.addEventListener('input', () => {
-    if(($('#majorCategory')?.value || 'daily') === 'stock'){
-      calcStockPriceFromInput();
-    }
-  });
+  $('#amount')?.addEventListener('input', () => syncStockCalc('amount'));
+  $('#quantity')?.addEventListener('input', () => syncStockCalc('qty'));
+  $('#price')?.addEventListener('input', () => syncStockCalc('price'));
 
   $('#fetchPriceBtn, #fetchQuoteBtn, #quoteBtn')?.addEventListener('click', async () => {
     const symbolVal = ($('#symbol')?.value || '').trim();
@@ -757,10 +756,11 @@ function bindEvents(){
     let amount = Number($('#amount')?.value || 0);
 
     if(major === 'stock'){
-      if(!amount && qty > 0 && price > 0){
-        amount = Math.round(qty * price);
-      }else if(amount > 0 && qty > 0 && !price){
+      if(amount > 0 && qty > 0){
         price = Number((amount / qty).toFixed(2));
+        if($('#price')) $('#price').value = String(price);
+      }else if(!amount && qty > 0 && price > 0){
+        amount = Math.round(qty * price);
       }
     }
 

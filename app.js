@@ -96,8 +96,6 @@ function normalizeMeta(raw = {}){
   };
 }
 
-let entries = readEntries();
-
 function readMeta(){
   let oldFund = {};
   try{
@@ -128,6 +126,7 @@ function readMeta(){
   });
 }
 
+let entries = readEntries();
 let meta = readMeta();
 let activeFilter = 'all';
 let showAll = false;
@@ -185,19 +184,18 @@ function ticketClass(e){
     : 'travel';
 }
 
-function sanitizeForFirestore(value){
-  return JSON.parse(JSON.stringify(value ?? null));
+function sanitizeForFirestore(val){
+  return JSON.parse(JSON.stringify(val ?? null));
 }
 
 async function syncToCloud(uid){
   if(!uid || isSyncingFromCloud) return;
   try{
-    const cleanPayload = sanitizeForFirestore({
+    await setDoc(doc(db, 'users', uid), sanitizeForFirestore({
       entries,
       meta,
       updatedAt: new Date().toISOString()
-    });
-    await setDoc(doc(db, 'users', uid), cleanPayload, { merge: true });
+    }), { merge: true });
   }catch(err){
     console.error('雲端同步失敗：', err);
     toast('雲端同步失敗，已先存至本機');
@@ -231,12 +229,11 @@ async function loadFromCloud(uid){
       render();
       toast('已載入雲端資料 ☁');
     }else if(entries.length > 0 || meta.trip.target > 0 || meta.customClaw.length > 0){
-      const cleanPayload = sanitizeForFirestore({
+      await setDoc(ref, sanitizeForFirestore({
         entries,
         meta,
         updatedAt: new Date().toISOString()
-      });
-      await setDoc(ref, cleanPayload, { merge: true });
+      }), { merge: true });
       toast('已將本機資料同步至雲端 ☁');
     }
   }catch(err){
@@ -247,30 +244,22 @@ async function loadFromCloud(uid){
   }
 }
 
-async function fetchSymbolQuote(symbol){
-  const cleanSym = String(symbol || '').trim().toUpperCase().replace(/\.(TW|TWO)$/, '');
-  if(!cleanSym) return null;
-
-  const endpoints = [
-    `/api/quote?symbol=${encodeURIComponent(cleanSym)}`,
-    `/api/quote/${encodeURIComponent(cleanSym)}`,
-    `/api/stock?symbol=${encodeURIComponent(cleanSym)}`,
-    `/quote?symbol=${encodeURIComponent(cleanSym)}`
-  ];
-
-  for(const url of endpoints){
-    try{
-      const res = await fetch(url);
-      if(!res.ok) continue;
-      const data = await res.json();
-      const rawPrice = data?.price ?? data?.currentPrice ?? data?.regularMarketPrice ?? data?.close ?? data?.data?.price;
-      const numPrice = Number(rawPrice);
-      if(!Number.isNaN(numPrice) && numPrice > 0){
-        return numPrice;
-      }
-    }catch(_err){
-      // 嘗試下一個端點
+async function fetchYahooQuote(symbol){
+  const code = String(symbol || '').trim().toUpperCase().replace(/\.(TW|TWO)$/, '');
+  if(!/^\d{4,6}$/.test(code)) return null;
+  try{
+    const res = await fetch(`/api/quote?symbol=${encodeURIComponent(code)}`);
+    if(!res.ok) return null;
+    const data = await res.json();
+    const price = Number(data?.price);
+    if(!Number.isNaN(price) && price > 0){
+      return {
+        price,
+        updatedAt: data?.updatedAt || Date.now()
+      };
     }
+  }catch(err){
+    console.error(`查詢 ${code} 報價失敗：`, err);
   }
   return null;
 }
@@ -645,13 +634,13 @@ function bindEvents(){
       return;
     }
 
-    toast('正在更新股票現價...');
+    toast('正在從 Yahoo 奇摩股市更新現價...');
     let updatedCount = 0;
 
     for(const h of holdings){
-      const autoPrice = await fetchSymbolQuote(h.symbol);
-      if(autoPrice !== null){
-        meta.quotes[h.symbol] = { price: autoPrice, updatedAt: Date.now() };
+      const quote = await fetchYahooQuote(h.symbol);
+      if(quote){
+        meta.quotes[h.symbol] = quote;
         updatedCount++;
       }else{
         const inputPrice = prompt(`無法自動取得 ${h.symbol} 現價，請手動輸入（元）：`, String(h.price || ''));
